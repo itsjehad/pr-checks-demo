@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   secret-files:
     runs-on: ubuntu-24.04
@@ -18,3 +22,42 @@ jobs:
 
       - name: Look for signing files
         run: bash scripts/check-secret-files.sh
+
+  large-files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+
+      - name: Look for large files
+        run: bash scripts/check-large-files.sh
+
+      - name: Save the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: large-files-report
+          path: large-files.txt
+          retention-days: 7
+
+  pr-summary:
+    needs: [secret-files, large-files]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Download the report
+        uses: actions/download-artifact@v8
+        with:
+          name: large-files-report
+
+      - name: Write the summary
+        run: |
+          {
+            echo "## PR checks"
+            echo "- secret-files: ${{ needs.secret-files.result }}"
+            echo "- large-files: ${{ needs.large-files.result }}"
+            echo ""
+            cat large-files.txt
+          } >> "$GITHUB_STEP_SUMMARY"
